@@ -116,7 +116,7 @@ Expected response:
 ### 3. Access Sovereign Dashboard
 
 Open `http://localhost:3101` in your browser.
-Default passphrase: `aos-admin` (configured via `ADMIN_PASSWORD` in `docker-compose.yml`).
+Set `ADMIN_PASSWORD` in your environment or `docker-compose.yml` before logging in (authentication fails closed when unset).
 
 ---
 

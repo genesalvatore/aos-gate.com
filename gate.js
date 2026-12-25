@@ -1120,8 +1120,15 @@ dashboard.use((req, res, next) => {
     next();
 });
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'aos-admin';
-const getSessionHash = () => crypto.createHash('sha256').update(ADMIN_PASSWORD + '-aos-salt').digest('hex');
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+if (!ADMIN_PASSWORD) {
+    console.warn('[SECURITY] ADMIN_PASSWORD env var is not set; dashboard authentication will fail closed.');
+}
+const getSessionHash = () => (
+    ADMIN_PASSWORD
+        ? crypto.createHash('sha256').update(ADMIN_PASSWORD + '-aos-salt').digest('hex')
+        : null
+);
 
 dashboard.use(express.urlencoded({ extended: true }));
 dashboard.use(express.json());
@@ -1134,7 +1141,11 @@ dashboard.use((req, res, next) => {
 });
 
 const requireAuth = (req, res, next) => {
-    if (req.cookies.aos_gate_session === getSessionHash()) return next();
+    const expected = getSessionHash();
+    const provided = typeof req.cookies.aos_gate_session === 'string' ? req.cookies.aos_gate_session : '';
+    if (expected && provided.length === expected.length && crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+        return next();
+    }
     res.redirect('/login');
 };
 
@@ -1183,7 +1194,14 @@ dashboard.get('/login', (_req, res) => {
 });
 
 dashboard.post('/login', (req, res) => {
-    if (req.body.password === ADMIN_PASSWORD) {
+    if (!ADMIN_PASSWORD) {
+        console.warn('[SECURITY] Dashboard login denied: ADMIN_PASSWORD env var is not set.');
+        return res.status(503).redirect('/login?error=unconfigured');
+    }
+    const provided = typeof req.body.password === 'string' ? req.body.password : '';
+    const a = Buffer.from(provided);
+    const b = Buffer.from(ADMIN_PASSWORD);
+    if (a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b)) {
         res.setHeader('Set-Cookie', `aos_gate_session=${getSessionHash()}; HttpOnly; Path=/; Max-Age=86400`);
         res.redirect('/');
     } else {
