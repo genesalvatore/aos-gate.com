@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-and-mcp-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/mcp-guard/package-lock.json
+            examples/*/package-lock.json
+      - name: Install gate
+        run: npm ci
+      - name: Install mcp-guard
+        run: npm --prefix packages/mcp-guard ci
+      - name: Type check mcp-guard
+        run: npm --prefix packages/mcp-guard run typecheck
+      - name: Build mcp-guard
+        run: npm --prefix packages/mcp-guard run build
+      - name: Test
+        run: npm test
+      - name: Smoke test JavaScript examples without SDKs
+        run: |
+          node examples/mcp-stdio/client.mjs --smoke
+          node examples/langchain/index.mjs --smoke
+          node examples/openai-agents-sdk/index.mjs --smoke
+      - name: Install LangChain and OpenAI Agents SDK
+        run: |
+          npm --prefix examples/langchain ci
+          npm --prefix examples/openai-agents-sdk ci
+      - name: Smoke test JavaScript examples with real SDKs
+        run: |
+          node examples/langchain/index.mjs --smoke --sdk
+          node examples/openai-agents-sdk/index.mjs --smoke --sdk
+
+  python-sdk-and-examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      # The SDK's live tests start gate.js and are skipped without Node.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install gate
+        run: npm ci
+      - name: Smoke test Python example without dependencies
+        run: |
+          python3 examples/fastapi-python/app.py --smoke
+          python3 -m unittest discover -s examples/fastapi-python -v
+      - name: Install Python SDK and FastAPI
+        run: python3 -m pip install -r examples/fastapi-python/requirements.txt
+      - name: Test Python SDK with unittest
+        run: python3 -m unittest discover -s packages/python-sdk/tests -v
+      - name: Test Python SDK with pytest
+        run: python3 -m pytest packages/python-sdk
+      - name: Test Python example with FastAPI
+        run: |
+          python3 examples/fastapi-python/app.py --smoke
+          python3 -m pytest examples/fastapi-python
+
+  static-hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check for dashes, secrets, and private addresses
+        run: node .github/scripts/check-hygiene.mjs examples .github tests

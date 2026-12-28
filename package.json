@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node gate.js",
     "dev": "node --watch gate.js",
-    "test": "node --test benchmarks/adversarial-suite.test.js \"packages/mcp-guard/test/*.test.ts\""
+    "test": "node --test benchmarks/adversarial-suite.test.js \"packages/mcp-guard/test/*.test.ts\" \"tests/*.test.mjs\"",
+    "test:examples": "node --test tests/examples-smoke.test.mjs",
+    "check:hygiene": "node .github/scripts/check-hygiene.mjs"
   },
   "dependencies": {
     "express": "^5.1.0"

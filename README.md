@@ -215,6 +215,7 @@ Returns verification status across every record in `gate-YYYY-MM-DD.jsonl`:
 | [`packages/python-sdk`](packages/python-sdk) | Python: gate client and `@guard_tool` decorator |
 | [`openapi/openapi-3.1.yaml`](openapi/openapi-3.1.yaml) | OpenAPI 3.1 specification |
 | [`benchmarks`](benchmarks) | Adversarial test suite |
+| [`examples`](examples) | Runnable MCP, LangChain, OpenAI Agents SDK, and FastAPI integrations. No API keys needed |
 
 Run the tests with Node.js 22.18 or later:
 
@@ -222,6 +223,7 @@ Run the tests with Node.js 22.18 or later:
 npm ci
 npm test
 python3 -m unittest discover -s packages/python-sdk/tests
+python3 -m unittest discover -s examples/fastapi-python
 ```
 
 ---

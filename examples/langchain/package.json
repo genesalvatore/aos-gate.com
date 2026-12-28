@@ -1,0 +1,17 @@
+{
+  "name": "aos-gate-example-langchain",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "smoke": "node index.mjs --smoke",
+    "smoke:sdk": "node index.mjs --smoke --sdk"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.5.7",
+    "zod": "^4.6.7"
+  }
+}

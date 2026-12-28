@@ -1,0 +1,17 @@
+{
+  "name": "aos-gate-example-openai-agents-sdk",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "smoke": "node index.mjs --smoke",
+    "smoke:sdk": "node index.mjs --smoke --sdk"
+  },
+  "dependencies": {
+    "@openai/agents": "^0.25.0",
+    "zod": "^4.6.7"
+  }
+}
