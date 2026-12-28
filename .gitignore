@@ -2,3 +2,12 @@ node_modules/
 logs/
 *.log
 .env
+dist/
+*.tgz
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.tmp-*/
+.pplx-events.jsonl

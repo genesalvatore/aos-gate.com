@@ -6,12 +6,10 @@
   "main": "gate.js",
   "scripts": {
     "start": "node gate.js",
-    "dev": "node --watch gate.js"
+    "dev": "node --watch gate.js",
+    "test": "node --test benchmarks/adversarial-suite.test.js \"packages/mcp-guard/test/*.test.ts\""
   },
   "dependencies": {
     "express": "^5.1.0"
-  },
-  "overrides": {
-    "raw-body": "^4.0.0"
   }
 }

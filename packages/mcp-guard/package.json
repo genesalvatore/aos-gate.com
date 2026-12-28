@@ -1,0 +1,56 @@
+{
+  "name": "@aos-gate/mcp-guard",
+  "version": "2.1.0",
+  "description": "Deterministic MCP tools/call interceptor, offline Ed25519 decision receipt verifier, and LangChain / OpenAI Agents SDK tool guards for AOS Gate",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-security",
+    "guardrails",
+    "ssrf",
+    "pii",
+    "ed25519",
+    "langchain",
+    "openai-agents"
+  ],
+  "author": "Gene Salvatore",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/genesalvatore/aos-gate.com.git",
+    "directory": "packages/mcp-guard"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
+  }
+}

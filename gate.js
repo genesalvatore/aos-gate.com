@@ -17,7 +17,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import express from 'express';
-import { mkdirSync, appendFileSync, readFileSync, existsSync, readdirSync, writeFileSync } from 'fs';
+import { mkdirSync, appendFileSync, readFileSync, existsSync, readdirSync, writeFileSync, realpathSync } from 'fs';
+import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
 import { join, resolve } from 'path';
 import crypto from 'crypto';
 import https from 'https';
@@ -25,6 +27,19 @@ import https from 'https';
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 const GATE_VERSION = pkg.version || '2.0.0';
 const GENESIS_HASH = crypto.createHash('sha256').update('AOS-GATE-2.0:GENESIS').digest('hex');
+
+// Listen only when this file is the process entrypoint (`node gate.js`, `node --watch gate.js`,
+// `node .`). Importing the module exposes its functions and apps without opening ports.
+function isEntrypoint() {
+    if (!process.argv[1]) return false;
+    try {
+        const entry = createRequire(import.meta.url).resolve(resolve(process.argv[1]));
+        return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+    } catch {
+        return false;
+    }
+}
+const IS_ENTRYPOINT = isEntrypoint();
 
 const app = express();
 app.use((req, res, next) => {
@@ -1099,7 +1114,7 @@ app.post('/v1beta/models/:modelAction', async (req, res) => {
 });
 
 // ─── Start Gate Proxy Server ────────────────────────────────────────────────
-app.listen(GATE_PORT, () => {
+if (IS_ENTRYPOINT) app.listen(GATE_PORT, () => {
     console.log(`\n🚪 AOS Gate v${GATE_VERSION} running on port ${GATE_PORT}`);
     console.log(`   Anthropic proxy:  http://localhost:${GATE_PORT}/v1/messages`);
     console.log(`   OpenAI proxy:     http://localhost:${GATE_PORT}/v1/chat/completions`);
@@ -1766,6 +1781,8 @@ dashboard.get('/how-it-works', requireAuth, (_req, res) => {
     res.send(renderLayout('How It Works', content, '/how-it-works'));
 });
 
-dashboard.listen(DASHBOARD_PORT, () => {
+if (IS_ENTRYPOINT) dashboard.listen(DASHBOARD_PORT, () => {
     console.log(`[Dashboard] http://localhost:${DASHBOARD_PORT}`);
 });
+
+export { app, dashboard };

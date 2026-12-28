@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aos-gate-sdk"
+version = "2.1.0"
+description = "Zero-dependency Python client and tool guard for AOS Gate, the deterministic AI intent firewall"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LicenseRef-AOS-Humanitarian-1.0.1"
+license-files = ["LICENSE"]
+authors = [{ name = "Gene Salvatore" }]
+keywords = ["ai-security", "guardrails", "llm", "pii", "policy", "aos-gate"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mypy>=1.11"]
+
+[project.urls]
+Homepage = "https://aos-governance.com"
+Repository = "https://github.com/genesalvatore/aos-gate.com"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+aos_gate_sdk = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.mypy]
+strict = true
+files = ["src"]

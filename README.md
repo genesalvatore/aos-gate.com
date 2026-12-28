@@ -207,6 +207,25 @@ Returns verification status across every record in `gate-YYYY-MM-DD.jsonl`:
 
 ---
 
+## 📦 SDKs, API Specification, and Benchmarks
+
+| Path | Contents |
+|---|---|
+| [`packages/mcp-guard`](packages/mcp-guard) | TypeScript: MCP `tools/call` interceptor with SSRF checks, Ed25519 receipt verifier, LangChain and OpenAI Agents SDK adapters |
+| [`packages/python-sdk`](packages/python-sdk) | Python: gate client and `@guard_tool` decorator |
+| [`openapi/openapi-3.1.yaml`](openapi/openapi-3.1.yaml) | OpenAPI 3.1 specification |
+| [`benchmarks`](benchmarks) | Adversarial test suite |
+
+Run the tests with Node.js 22.18 or later:
+
+```bash
+npm ci
+npm test
+python3 -m unittest discover -s packages/python-sdk/tests
+```
+
+---
+
 ## 🛡️ Constitutional Governance Skill (`skill/`)
 
 AOS Gate ships with the **AOS Governance Skill** in `skill/`. Autonomous coding agents (Claude Code, Cursor, Devin) can install this skill to verify proposed architectural changes deterministically against constitutional mandates prior to file execution:

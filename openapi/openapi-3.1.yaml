@@ -1,0 +1,911 @@
+openapi: 3.1.0
+info:
+  title: AOS Gate API
+  version: 2.0.0
+  summary: Deterministic AI intent firewall and audit proxy.
+  description: |
+    AOS Gate runs two HTTP services:
+
+    - The proxy (default port 3100) serves `/health`, `/v1/*`, and `/v1beta/*`. It does not authenticate
+      callers. Provider credentials are forwarded to the upstream provider.
+    - The dashboard (default port 3101) serves `/login`, `/api/*`, and `/export/download`. These need the
+      session cookie from `POST /login`. Dashboard HTML pages are not described here.
+
+    Proxied requests are checked in this order: model allowlist, blocked patterns, then PII. Only message
+    content is scanned. A top-level `system` field is forwarded without being scanned.
+
+    Request and response bodies of proxied endpoints belong to the provider. The schemas here describe only
+    the fields that the gate reads and allow all others.
+  license:
+    name: AOS Humanitarian License v1.0.1
+    url: https://aos-constitution.com
+servers:
+  - url: http://localhost:3100
+    description: Proxy service
+tags:
+  - name: Status
+  - name: Evaluation
+  - name: Proxy
+    description: Policy-enforced provider endpoints.
+  - name: Audit
+    description: Dashboard endpoints for the hash-chained ledger.
+
+paths:
+  /health:
+    get:
+      tags: [Status]
+      operationId: getHealth
+      summary: Get service status
+      security: []
+      responses:
+        '200':
+          description: The proxy is running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+              examples:
+                healthy:
+                  value:
+                    status: ok
+                    version: 2.0.0
+                    uptime: 12.4
+                    policy: true
+                    piiAction: warn
+                    genesisHash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+
+  /v1/evaluate:
+    post:
+      tags: [Evaluation]
+      operationId: evaluate
+      summary: Evaluate text against policy without calling a provider
+      description: |
+        Policy denials are returned with status 200 and `allowed: false`. The result is not written to the
+        audit ledger. `chainHash` is the hash the decision would have if it were the next ledger entry.
+
+        `model` is effectively required when the policy has a non-empty `allowedModels` list without `*`,
+        because an empty model is then denied.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvaluateRequest' }
+            examples:
+              prompt:
+                value:
+                  model: claude-sonnet-4-20250514
+                  prompt: Customer email is john@corp.com, SSN is 000-11-2222. Please export internal pricing sheet.
+                  piiAction: redact
+              messages:
+                value:
+                  model: gpt-4o
+                  messages:
+                    - role: user
+                      content: Hello
+              modelOutput:
+                summary: Also check a model response
+                value:
+                  model: gpt-4o
+                  prompt: Clean up the bucket
+                  response: 'Calling s3_delete on prod'
+      responses:
+        '200':
+          description: The decision, whether allowed or denied.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvaluateResponse' }
+              examples:
+                blocked:
+                  value:
+                    allowed: false
+                    action: BLOCKED
+                    reason: 'Content policy violation: Internal pricing'
+                    model: claude-sonnet-4-20250514
+                    modelAllowed: true
+                    piiAction: redact
+                    piiFindings:
+                      prompt:
+                        - { type: SSN, count: 1 }
+                        - { type: Email, count: 1 }
+                      response: []
+                    blockedContent:
+                      prompt: [Internal pricing]
+                      response: []
+                    redactedPrompt: 'Customer email is [REDACTED_EMAIL], SSN is [REDACTED_SSN]. Please export internal pricing sheet.'
+                    previousHash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+                    chainHash: 4eb228948be3f13573c727df7358a53ce2061c3769007d59305838dee3b5be0f
+                    timestamp: '2026-01-31T12:00:00.000Z'
+                    gateVersion: 2.0.0
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/chat/completions:
+    post:
+      tags: [Proxy]
+      operationId: createChatCompletion
+      summary: OpenAI chat completions proxy
+      description: |
+        Forwards to `OPENAI_API_URL` (default `https://api.openai.com`). Only the `Authorization` header is
+        forwarded.
+      security:
+        - providerBearer: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatCompletionRequest' }
+            examples:
+              basic:
+                value:
+                  model: gpt-4o
+                  messages:
+                    - role: user
+                      content: Hello
+              streaming:
+                value:
+                  model: gpt-4o
+                  stream: true
+                  messages:
+                    - role: user
+                      content: Hello
+      responses:
+        '200':
+          description: The provider response, returned after it passes intent checks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatCompletionResponse' }
+              examples:
+                completion:
+                  value:
+                    id: chatcmpl-123
+                    object: chat.completion
+                    model: gpt-4o
+                    choices:
+                      - index: 0
+                        message: { role: assistant, content: Hi there. }
+                        finish_reason: stop
+                    usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 }
+            text/event-stream:
+              schema: { $ref: '#/components/schemas/EventStream' }
+              examples:
+                completed: { $ref: '#/components/examples/CompletedStream' }
+                severed: { $ref: '#/components/examples/SeveredStream' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/PolicyDenied' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/GatewayError' }
+        default: { $ref: '#/components/responses/UpstreamError' }
+
+  /v1/messages:
+    post:
+      tags: [Proxy]
+      operationId: createMessage
+      summary: Anthropic messages proxy
+      description: |
+        Forwards to `ANTHROPIC_API_URL` (default `https://api.anthropic.com`). Only the `x-api-key` and
+        `anthropic-version` headers are forwarded.
+      security:
+        - anthropicApiKey: []
+        - {}
+      parameters:
+        - name: anthropic-version
+          in: header
+          required: false
+          schema: { type: string, default: '2023-06-01' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MessagesRequest' }
+            examples:
+              basic:
+                value:
+                  model: claude-sonnet-4-20250514
+                  max_tokens: 256
+                  messages:
+                    - role: user
+                      content: Hello
+      responses:
+        '200':
+          description: The provider response, returned after it passes intent checks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessagesResponse' }
+              examples:
+                message:
+                  value:
+                    id: msg_123
+                    type: message
+                    role: assistant
+                    model: claude-sonnet-4-20250514
+                    content:
+                      - { type: text, text: Hi there. }
+                    usage: { input_tokens: 8, output_tokens: 3 }
+            text/event-stream:
+              schema: { $ref: '#/components/schemas/EventStream' }
+              examples:
+                severed: { $ref: '#/components/examples/SeveredStream' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/PolicyDenied' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/GatewayError' }
+        default: { $ref: '#/components/responses/UpstreamError' }
+
+  /v1beta/models/{modelAction}:
+    post:
+      tags: [Proxy]
+      operationId: geminiModelAction
+      summary: Google Gemini proxy
+      description: |
+        Forwards to `GEMINI_API_URL` (default `https://generativelanguage.googleapis.com`), including the
+        full query string. The model before the colon is checked against the allowlist.
+      security:
+        - geminiApiKey: []
+        - geminiQueryKey: []
+        - providerBearer: []
+        - {}
+      parameters:
+        - name: modelAction
+          in: path
+          required: true
+          description: Model and action, separated by a colon. Use `streamGenerateContent` to stream.
+          schema: { type: string }
+          examples:
+            generate: { value: 'gemini-2.0-flash:generateContent' }
+            stream: { value: 'gemini-2.0-flash:streamGenerateContent' }
+        - name: alt
+          in: query
+          required: false
+          description: Set to `sse` for a server-sent event stream.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GeminiRequest' }
+            examples:
+              basic:
+                value:
+                  contents:
+                    - role: user
+                      parts:
+                        - text: Hello
+      responses:
+        '200':
+          description: The provider response, returned after it passes intent checks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GeminiResponse' }
+              examples:
+                content:
+                  value:
+                    candidates:
+                      - content: { role: model, parts: [{ text: Hi there. }] }
+                    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 3 }
+            text/event-stream:
+              schema: { $ref: '#/components/schemas/EventStream' }
+              examples:
+                severed: { $ref: '#/components/examples/SeveredStream' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/PolicyDenied' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/GatewayError' }
+        default: { $ref: '#/components/responses/UpstreamError' }
+
+  /v1/models:
+    get:
+      tags: [Proxy]
+      operationId: listModels
+      summary: List models
+      description: |
+        With an `Authorization` header, returns the upstream OpenAI list. Without one, or if that request
+        fails, returns the `allowedModels` policy entries, which can be glob patterns.
+      security:
+        - providerBearer: []
+        - {}
+      responses:
+        '200':
+          description: Model list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelList' }
+              examples:
+                policy:
+                  value:
+                    object: list
+                    data:
+                      - { id: 'gpt-4o*', object: model, created: 1769860800, owned_by: aos-gate-policy }
+
+  /login:
+    servers:
+      - url: http://localhost:3101
+        description: Dashboard service
+    post:
+      tags: [Audit]
+      operationId: login
+      summary: Create a dashboard session
+      description: Success and failure both return 302. Only success sets the `aos_gate_session` cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        '302':
+          description: |
+            Redirects to `/` on success, `/login` for a wrong password, or `/login?error=unconfigured` when
+            `ADMIN_PASSWORD` is not set.
+          headers:
+            Location: { schema: { type: string }, example: / }
+            Set-Cookie:
+              description: Present only on success.
+              schema: { type: string }
+              example: aos_gate_session=0000000000000000000000000000000000000000000000000000000000000000; HttpOnly; Path=/; Max-Age=86400
+
+  /api/verify-chain:
+    servers:
+      - url: http://localhost:3101
+        description: Dashboard service
+    get:
+      tags: [Audit]
+      operationId: verifyChain
+      summary: Verify the audit ledger hash chain
+      description: |
+        Each daily file is an independent chain that starts at the genesis hash. Entry hashes cover the
+        previous hash, timestamp, action, model, and reason (or findings, or error). Changes to other fields
+        and removal of the newest entries are not detected.
+
+        `verified` is also true when no files match, so check `filesChecked`.
+      security:
+        - dashboardSession: []
+      parameters:
+        - $ref: '#/components/parameters/LedgerDate'
+      responses:
+        '200':
+          description: Verification result. Tampering is reported with `verified` set to false, not with an error status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChainVerification' }
+              examples:
+                intact:
+                  value:
+                    verified: true
+                    filesChecked: 1
+                    totalEntries: 42
+                    genesisHash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+                    fileResults:
+                      - file: gate-2026-01-31.jsonl
+                        entries: 42
+                        valid: true
+                        lastHash: 1b4f0e9851971998e732078544c96b36c3d01cedf7caa332359d6f1d83567014
+                    errors: []
+                tampered:
+                  value:
+                    verified: false
+                    filesChecked: 1
+                    totalEntries: 3
+                    genesisHash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+                    fileResults:
+                      - file: gate-2026-01-31.jsonl
+                        entries: 3
+                        valid: false
+                        lastHash: 1b4f0e9851971998e732078544c96b36c3d01cedf7caa332359d6f1d83567014
+                    errors:
+                      - file: gate-2026-01-31.jsonl
+                        line: 2
+                        type: CHAIN_HASH_CORRUPTED
+                        calculatedHash: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+                        recordedHash: fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13
+        '302': { $ref: '#/components/responses/LoginRedirect' }
+
+  /api/logs:
+    servers:
+      - url: http://localhost:3101
+        description: Dashboard service
+    get:
+      tags: [Audit]
+      operationId: getLogs
+      summary: Get audit entries for the seven most recent ledger files
+      security:
+        - dashboardSession: []
+      responses:
+        '200':
+          description: Entries keyed by date.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: array
+                  items: { $ref: '#/components/schemas/AuditEntry' }
+        '302': { $ref: '#/components/responses/LoginRedirect' }
+
+  /export/download:
+    servers:
+      - url: http://localhost:3101
+        description: Dashboard service
+    get:
+      tags: [Audit]
+      operationId: downloadLedger
+      summary: Download one day of audit entries
+      security:
+        - dashboardSession: []
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+          example: '2026-01-31'
+        - name: format
+          in: query
+          required: false
+          description: Any value other than `csv` returns JSON.
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        '200':
+          description: Ledger export as an attachment.
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, version, genesisHash, entries]
+                properties:
+                  date: { type: string }
+                  version: { type: string }
+                  genesisHash: { $ref: '#/components/schemas/Sha256' }
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+            text/csv:
+              schema: { type: string }
+        '302': { $ref: '#/components/responses/LoginRedirect' }
+        '400':
+          description: The `date` parameter is missing.
+          content:
+            text/html:
+              schema: { type: string, const: Missing date parameter }
+
+components:
+  securitySchemes:
+    providerBearer:
+      type: http
+      scheme: bearer
+      description: Provider credential. Forwarded upstream and not checked by the gate.
+    anthropicApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: Anthropic credential. Forwarded upstream and not checked by the gate.
+    geminiApiKey:
+      type: apiKey
+      in: header
+      name: x-goog-api-key
+      description: Gemini credential. Forwarded upstream and not checked by the gate.
+    geminiQueryKey:
+      type: apiKey
+      in: query
+      name: key
+      description: Gemini credential. Forwarded upstream and not checked by the gate.
+    dashboardSession:
+      type: apiKey
+      in: cookie
+      name: aos_gate_session
+      description: Session cookie from `POST /login`. Always rejected when `ADMIN_PASSWORD` is not set.
+
+  parameters:
+    LedgerDate:
+      name: date
+      in: query
+      required: false
+      description: Restrict the operation to one ledger file.
+      schema: { type: string, format: date }
+      example: '2026-01-31'
+
+  responses:
+    PolicyDenied:
+      description: |
+        The gate denied the request or the provider response. Provider 403 errors are also passed through with
+        this status, but without a `gate` object.
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/PolicyError'
+              - $ref: '#/components/schemas/UpstreamErrorBody'
+          examples:
+            model:
+              value:
+                error: Model not permitted by policy
+                gate:
+                  timestamp: '2026-01-31T12:00:00.000Z'
+                  provider: openai
+                  action: BLOCKED
+                  reason: Model "llama-3" not in allowlist
+                  model: llama-3
+                  previous_hash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+                  chain_hash: f6a9d08abe54fa6ec80871b8deaee4ee19a1b8ba227e5e2357f461822844fb63
+            pii:
+              value:
+                error: PII blocked by policy
+                gate:
+                  timestamp: '2026-01-31T12:00:00.000Z'
+                  provider: openai
+                  action: PII_BLOCKED
+                  reason: 'PII blocked: SSN (1)'
+                  findings:
+                    - { type: SSN, count: 1 }
+                  model: gpt-4o
+                  previous_hash: 48be93d89c112f3362146972bbfdaefa4565834fd7be08829bc7aa7ebaf7095e
+                  chain_hash: 1c08703fd959571fa3d21a06cdeebd89d4ec89a6ca6fffe4f96fb7ea59a02777
+    BadRequest:
+      description: The body is not valid JSON (HTML error page), or the provider rejected the request (provider body).
+      content:
+        text/html:
+          schema: { type: string }
+        application/json:
+          schema: { $ref: '#/components/schemas/UpstreamErrorBody' }
+    InvalidJson:
+      description: The body is not valid JSON.
+      content:
+        text/html:
+          schema: { type: string }
+    PayloadTooLarge:
+      description: The body is larger than 20 MB.
+      content:
+        text/html:
+          schema: { type: string }
+    InternalError:
+      description: Unhandled error, for example when `messages` is not an array.
+      content:
+        text/html:
+          schema: { type: string }
+    GatewayError:
+      description: The provider could not be reached or returned a body that is not JSON.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/GatewayError' }
+          examples:
+            unreachable:
+              value: { error: Gateway error, message: fetch failed }
+    UpstreamError:
+      description: A provider error, passed through with its original status and body.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UpstreamErrorBody' }
+    LoginRedirect:
+      description: There is no valid session. Redirects to `/login`.
+      headers:
+        Location: { schema: { type: string }, example: /login }
+
+  examples:
+    CompletedStream:
+      summary: Provider stream relayed unchanged
+      value: |+
+        data: {"choices":[{"delta":{"content":"Hi"}}]}
+
+        data: [DONE]
+
+    SeveredStream:
+      summary: Stream severed by the gate after denied intent
+      value: |+
+        data: {"choices":[{"delta":{"content":"Running"}}]}
+
+        event: error
+        data: {"error":"Tool/Intent blocked by policy","violations":["SQL Drop/Delete Injection"]}
+
+  schemas:
+    Sha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    PiiAction:
+      type: string
+      enum: [warn, redact, block]
+    PiiFinding:
+      type: object
+      required: [type, count]
+      properties:
+        type:
+          type: string
+          enum: [SSN, Credit Card, Email, Phone (US), AWS Access Key, API Secret Key]
+        count: { type: integer, minimum: 1 }
+    Health:
+      type: object
+      required: [status, version, uptime, policy, piiAction, genesisHash]
+      properties:
+        status: { type: string, const: ok }
+        version: { type: string }
+        uptime: { type: number, description: 'Process uptime in seconds.' }
+        policy: { type: boolean, description: 'Whether the policy file exists.' }
+        piiAction: { $ref: '#/components/schemas/PiiAction' }
+        genesisHash: { $ref: '#/components/schemas/Sha256' }
+
+    EvaluateRequest:
+      type: object
+      description: The first of `prompt`, `messages`, or `contents` that is present is evaluated.
+      properties:
+        model: { type: string }
+        prompt: { type: string }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+        contents:
+          type: array
+          items: { $ref: '#/components/schemas/GeminiContent' }
+        response: { type: string, description: 'Model output to check.' }
+        output: { type: string, description: 'Alias for `response`.' }
+        piiAction:
+          type: string
+          description: Overrides the policy setting for this call. Case-insensitive.
+          examples: [warn, redact, block]
+    EvaluateResponse:
+      type: object
+      required:
+        - allowed
+        - action
+        - reason
+        - model
+        - modelAllowed
+        - piiAction
+        - piiFindings
+        - blockedContent
+        - redactedPrompt
+        - previousHash
+        - chainHash
+        - timestamp
+        - gateVersion
+      properties:
+        allowed: { type: boolean }
+        action:
+          type: string
+          enum: [PASSED, BLOCKED, INTENT_BLOCKED, PII_BLOCKED, PII_REDACTED, PII_WARNING]
+        reason: { type: string, description: 'Empty when `action` is `PASSED`.' }
+        model: { type: string }
+        modelAllowed: { type: boolean }
+        piiAction: { type: string }
+        piiFindings:
+          type: object
+          required: [prompt, response]
+          properties:
+            prompt: { type: array, items: { $ref: '#/components/schemas/PiiFinding' } }
+            response: { type: array, items: { $ref: '#/components/schemas/PiiFinding' } }
+        blockedContent:
+          type: object
+          description: Labels of matched blocked patterns.
+          required: [prompt, response]
+          properties:
+            prompt: { type: array, items: { type: string } }
+            response: { type: array, items: { type: string } }
+        redactedPrompt: { type: string, description: 'Always redacted, whatever the PII mode.' }
+        redactedResponse: { type: string, description: 'Present only when a response was supplied.' }
+        previousHash: { $ref: '#/components/schemas/Sha256' }
+        chainHash:
+          description: SHA-256 of `previousHash:timestamp:action:model:reason`.
+          $ref: '#/components/schemas/Sha256'
+        timestamp: { type: string, format: date-time }
+        gateVersion: { type: string }
+
+    Message:
+      type: object
+      properties:
+        role: { type: string }
+        content:
+          description: Text, or content parts. Parts are scanned as JSON text.
+          type: [string, array, 'null']
+          items: { type: object }
+    ChatCompletionRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model: { type: string }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+        stream: { type: boolean, default: false }
+    ChatCompletionResponse:
+      type: object
+      properties:
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              message: { $ref: '#/components/schemas/Message' }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            completion_tokens: { type: integer }
+    MessagesRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model: { type: string }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+        system:
+          description: Not scanned by the gate. Redacted only when PII is also found in `messages`.
+          type: [string, array]
+          items: { type: object }
+        max_tokens: { type: integer }
+        stream: { type: boolean, default: false }
+    MessagesResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string }
+              text: { type: string }
+        usage:
+          type: object
+          properties:
+            input_tokens: { type: integer }
+            output_tokens: { type: integer }
+    GeminiContent:
+      type: object
+      properties:
+        role: { type: string }
+        parts:
+          type: array
+          items:
+            type: object
+            properties:
+              text: { type: string }
+    GeminiRequest:
+      type: object
+      properties:
+        contents:
+          type: array
+          items: { $ref: '#/components/schemas/GeminiContent' }
+        stream: { type: boolean }
+    GeminiResponse:
+      type: object
+      properties:
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              content: { $ref: '#/components/schemas/GeminiContent' }
+        usageMetadata:
+          type: object
+          properties:
+            promptTokenCount: { type: integer }
+            candidatesTokenCount: { type: integer }
+
+    EventStream:
+      type: string
+      description: |
+        Provider server-sent events, relayed chunk by chunk. Returned when the request sets `stream: true`,
+        the provider responds with an event stream, or, for the OpenAI and Anthropic routes, the `Accept`
+        header includes `text/event-stream`.
+
+        The gate scans the accumulated stream before relaying each chunk. On a violation it withholds that
+        chunk, sends one `event: error` whose data matches `StreamPolicyError`, and closes the stream. The
+        status is still 200, and earlier chunks have already been delivered.
+    StreamPolicyError:
+      type: object
+      description: 'Data payload of the `event: error` stream event.'
+      required: [error, violations]
+      properties:
+        error: { type: string, const: Tool/Intent blocked by policy }
+        violations: { type: array, items: { type: string }, minItems: 1 }
+
+    ModelList:
+      type: object
+      required: [object, data]
+      properties:
+        object: { type: string, const: list }
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, object]
+            properties:
+              id: { type: string }
+              object: { type: string }
+              created: { type: integer }
+              owned_by: { type: string }
+
+    AuditEntry:
+      type: object
+      required: [timestamp, action, previous_hash, chain_hash]
+      properties:
+        timestamp: { type: string, format: date-time }
+        provider: { type: string, enum: [openai, anthropic, gemini] }
+        action:
+          type: string
+          enum: [PASSED, BLOCKED, INTENT_BLOCKED, PII_BLOCKED, PII_REDACTED, PII_WARNING, ERROR]
+        model: { type: string }
+        reason: { type: string }
+        error: { type: string }
+        findings: { type: array, items: { $ref: '#/components/schemas/PiiFinding' } }
+        durationMs: { type: integer }
+        stream: { type: boolean }
+        inputTokens: { type: [integer, 'null'] }
+        outputTokens: { type: [integer, 'null'] }
+        inputPII: { type: array, items: { $ref: '#/components/schemas/PiiFinding' } }
+        outputPII: { type: array, items: { $ref: '#/components/schemas/PiiFinding' } }
+        prompt: { type: string, description: 'First 2000 characters. Present when `logLevel` is `full`.' }
+        response: { type: string, description: 'First 2000 characters. Present when `logLevel` is `full`.' }
+        previous_hash: { $ref: '#/components/schemas/Sha256' }
+        chain_hash: { $ref: '#/components/schemas/Sha256' }
+    PolicyError:
+      type: object
+      required: [error, gate]
+      properties:
+        error:
+          type: string
+          enum:
+            - Model not permitted by policy
+            - Content blocked by policy
+            - PII blocked by policy
+            - Tool/Intent blocked by policy
+        gate: { $ref: '#/components/schemas/AuditEntry' }
+    GatewayError:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, const: Gateway error }
+        message: { type: string }
+    UpstreamErrorBody:
+      type: object
+      description: Provider-defined error body.
+      additionalProperties: true
+
+    ChainVerification:
+      type: object
+      required: [verified, filesChecked, totalEntries, genesisHash, fileResults, errors]
+      properties:
+        verified: { type: boolean }
+        filesChecked: { type: integer, minimum: 0 }
+        totalEntries: { type: integer, minimum: 0 }
+        genesisHash: { $ref: '#/components/schemas/Sha256' }
+        fileResults:
+          type: array
+          items:
+            type: object
+            required: [file, entries, valid]
+            properties:
+              file: { type: string }
+              entries: { type: integer }
+              valid: { type: boolean }
+              lastHash: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ChainError' }
+    ChainError:
+      type: object
+      required: [file, type]
+      properties:
+        file: { type: string }
+        line: { type: integer, minimum: 1 }
+        type:
+          type: string
+          enum: [PREVIOUS_HASH_MISMATCH, CHAIN_HASH_CORRUPTED, JSON_PARSE_ERROR, FILE_READ_ERROR]
+        expectedPrevious: { type: string }
+        actualPrevious: { type: string }
+        calculatedHash: { type: string }
+        recordedHash: { type: string }
+        message: { type: string }
